@@ -20,7 +20,7 @@ a.off,button:disabled{background:#8a97a5}
 <div id="where"></div>
 <div class="box"><h2>1. ส่งข้อมูล (ประมาณ 2 นาทีครึ่ง)</h2>
 <div>ใช้ข้อมูลสุ่ม ไม่ใช่รูปของคุณ เปิดหน้าจอค้างไว้จนเสร็จ</div>
-<div id="rows"></div><p id="sum" role="status"></p><button id="go">เริ่มทดสอบ</button></div>
+<div id="rows"></div><p id="sum" role="status"></p><button id="only">ส่งรูปอย่างเดียว 60 รูป (ประมาณ 1 นาที)</button><p></p><button id="go">ทดสอบทั้งหมด</button></div>
 <div class="box"><h2>2. LINE login</h2>
 <div id="lres">ยังไม่ได้ลอง</div><p></p><a id="login" class="btn off">กำลังเตรียม…</a></div>
 <script>
@@ -35,7 +35,9 @@ function hex() { var a = new Uint8Array(16), s = ''; crypto.getRandomValues(a); 
 function call(fn, data) {
   var t = performance.now();
   return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: KEY, fn: fn, data: data || {} }) })
-    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      return r.text().then(function (x) { try { return JSON.parse(x); } catch (e) { throw new Error('http ' + r.status + ' ไม่ใช่คำตอบของเรา'); } });
+    })
     .then(function (j) { if (!j.ok) throw new Error(j.err); return { d: j.data, ms: Math.round(performance.now() - t) }; });
 }
 function row(name, work) {
@@ -53,20 +55,30 @@ function pings() {
   function one() { return call('ping').then(function (r) { ms.push(r.ms); return ms.length < 5 ? one() : 'ครั้งละ ' + mid(ms); }); }
   return one();
 }
-function photos(say) {
-  var raw = new Uint8Array(300000), next = 0, done = 0, ms = [], N = 20, i, s = '';
+function photos(say, N) {
+  var raw = new Uint8Array(300000), next = 0, done = 0, ms = [], lost = [], i, s = '';
+  N = N || 20;
   for (i = 0; i < raw.length; i += 65536) crypto.getRandomValues(raw.subarray(i, i + 65536));
   for (i = 0; i < raw.length; i += 3000) s += String.fromCharCode.apply(null, raw.subarray(i, i + 3000));
   var b64 = btoa(s);
-  function lane() {
-    if (next >= N) return Promise.resolve();
-    var id = ++next;
+  function send(id, tries) {
+    var t = performance.now();
     return call('photo', { id: id, b64: b64 }).then(function (r) {
       if (r.d.bytes !== raw.length || r.d.id !== String(id)) throw new Error('ข้อมูลไม่ครบ');
-      ms.push(r.ms); say(++done + '/' + N); return lane();
+      ms.push(r.ms); say(++done + '/' + N);
+    }).catch(function (e) {
+      lost.push('รูป ' + id + ' ' + e.message + ' หลัง ' + ((performance.now() - t) / 1000).toFixed(1) + ' วิ');
+      if (tries >= 4) throw new Error('ส่ง 4 ครั้งไม่ได้: ' + lost.join(' · '));
+      return new Promise(function (ok) { setTimeout(ok, 1500 * tries); }).then(function () { return send(id, tries + 1); });
     });
   }
-  return Promise.all([lane(), lane(), lane()]).then(function () { return done + ' จาก ' + N + ' รูป รูปละ ' + mid(ms); });
+  function lane() {
+    if (next >= N) return Promise.resolve();
+    return send(++next, 1).then(lane);
+  }
+  return Promise.all([lane(), lane(), lane()]).then(function () {
+    return done + ' จาก ' + N + ' รูป รูปละ ' + mid(ms) + ' · ต้องส่งซ้ำ ' + lost.length + ' ครั้ง' + (lost.length ? ': ' + lost.join(' · ') : '');
+  });
 }
 function big() { return call('big', { mb: 10 }).then(function (r) { if (r.d.text.length !== 10485760) throw new Error('ไม่ครบ'); return (r.ms / 1000).toFixed(1) + ' วินาที'; }); }
 function wait(s) { return function () { return call('wait', { s: s }).then(function (r) { return 'ได้คำตอบ (' + (r.ms / 1000).toFixed(0) + ' วินาที)'; }); }; }
@@ -74,7 +86,7 @@ $('go').onclick = function () {
   $('go').disabled = true; $('rows').textContent = ''; $('sum').textContent = 'กำลังทดสอบ…';
   var slow = [row('งานนาน 70 วินาที', wait(70)), row('งานนาน 130 วินาที', wait(130))];
   row('เรียก server', pings).then(function (a) {
-    return row('ส่งรูป 20 รูป', photos).then(function (b) {
+    return row('ส่งรูป 20 รูป', function (say) { return photos(say, 20); }).then(function (b) {
       return row('รับไฟล์ใหญ่ 10 MB', big).then(function (c) {
         return Promise.all(slow).then(function (w) {
           var good = [a, b, c].concat(w).filter(Boolean).length;
@@ -83,6 +95,12 @@ $('go').onclick = function () {
         });
       });
     });
+  });
+};
+$('only').onclick = function () {
+  $('only').disabled = $('go').disabled = true; $('rows').textContent = ''; $('sum').textContent = 'กำลังส่ง…';
+  row('ส่งรูป 60 รูป', function (say) { return photos(say, 60); }).then(function () {
+    $('sum').textContent = 'เสร็จแล้ว'; $('only').disabled = $('go').disabled = false;
   });
 };
 var q = new URLSearchParams(location.search), HERE = location.origin + location.pathname;

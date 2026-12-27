@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ทดสอบส่งข้อมูลและ login</title>
+<style>
+body{font:17px/1.6 -apple-system,"Noto Sans Thai",sans-serif;margin:0 auto;max-width:560px;padding:20px;color:#0F2742;background:#f4f6f8}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:0 0 8px}
+.box{background:#fff;border-radius:12px;padding:16px;margin:14px 0}
+.ok{color:#0a6b3b}.bad{color:#a32020}
+a.btn,button{display:block;width:100%;box-sizing:border-box;min-height:52px;padding:12px;border-radius:10px;font-weight:600;font-size:18px;font-family:inherit;line-height:1.5;text-align:center;text-decoration:none;border:0;background:#0F2742;color:#fff}
+a.off,button:disabled{background:#8a97a5}
+.row{padding:6px 0;border-top:1px solid #e4e9ee}
+</style>
+</head>
+<body>
+<h1>ทดสอบส่งข้อมูลและ login</h1>
+<div id="where"></div>
+<div class="box"><h2>1. ส่งข้อมูล (ประมาณ 2 นาทีครึ่ง)</h2>
+<div>ใช้ข้อมูลสุ่ม ไม่ใช่รูปของคุณ เปิดหน้าจอค้างไว้จนเสร็จ</div>
+<div id="rows"></div><p id="sum" role="status"></p><button id="go">เริ่มทดสอบ</button></div>
+<div class="box"><h2>2. LINE login</h2>
+<div id="lres">ยังไม่ได้ลอง</div><p></p><a id="login" class="btn off">กำลังเตรียม…</a></div>
+<script>
+var API = 'https://script.google.com/macros/s/AKfycbyqZeaS-5yYIhiy6GgrTDJcuaFuMEmDjD6AAL2a2yq7_r0kRoDskYONqWZE7jGX7mM0/exec';
+var $ = function (id) { return document.getElementById(id); };
+var m = /[#&]k=([0-9a-f]+)/.exec(location.hash);
+if (m) localStorage.setItem('key', m[1]);
+var KEY = localStorage.getItem('key') || '';
+var inLine = / Line\//.test(navigator.userAgent);
+$('where').textContent = 'เปิดอยู่ใน: ' + (inLine ? 'LINE' : 'เบราว์เซอร์') + (KEY ? '' : ' · ลิงก์ไม่ครบ ให้เปิดจากลิงก์ที่ได้รับ');
+function hex() { var a = new Uint8Array(16), s = ''; crypto.getRandomValues(a); a.forEach(function (x) { s += (x + 256).toString(16).slice(1); }); return s; }
+function call(fn, data) {
+  var t = performance.now();
+  return fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: KEY, fn: fn, data: data || {} }) })
+    .then(function (r) { return r.json(); })
+    .then(function (j) { if (!j.ok) throw new Error(j.err); return { d: j.data, ms: Math.round(performance.now() - t) }; });
+}
+function row(name, work) {
+  var el = document.createElement('div'), t = performance.now();
+  el.className = 'row'; el.textContent = '⏳ ' + name; $('rows').appendChild(el);
+  return work(function (s) { el.textContent = '⏳ ' + name + ' ' + s; }).then(function (s) {
+    el.className = 'row ok'; el.textContent = '✅ ' + name + ': ' + s; return true;
+  }, function (e) {
+    el.className = 'row bad'; el.textContent = '❌ ' + name + ': ' + e.message + ' (' + ((performance.now() - t) / 1000).toFixed(0) + ' วินาที)'; return false;
+  });
+}
+function mid(a) { a.sort(function (x, y) { return x - y; }); return (a[Math.floor(a.length / 2)] / 1000).toFixed(1) + ' วินาที (ช้าสุด ' + (a[a.length - 1] / 1000).toFixed(1) + ')'; }
+function pings() {
+  var ms = [];
+  function one() { return call('ping').then(function (r) { ms.push(r.ms); return ms.length < 5 ? one() : 'ครั้งละ ' + mid(ms); }); }
+  return one();
+}
+function photos(say) {
+  var raw = new Uint8Array(300000), next = 0, done = 0, ms = [], N = 20, i, s = '';
+  for (i = 0; i < raw.length; i += 65536) crypto.getRandomValues(raw.subarray(i, i + 65536));
+  for (i = 0; i < raw.length; i += 3000) s += String.fromCharCode.apply(null, raw.subarray(i, i + 3000));
+  var b64 = btoa(s);
+  function lane() {
+    if (next >= N) return Promise.resolve();
+    var id = ++next;
+    return call('photo', { id: id, b64: b64 }).then(function (r) {
+      if (r.d.bytes !== raw.length || r.d.id !== String(id)) throw new Error('ข้อมูลไม่ครบ');
+      ms.push(r.ms); say(++done + '/' + N); return lane();
+    });
+  }
+  return Promise.all([lane(), lane(), lane()]).then(function () { return done + ' จาก ' + N + ' รูป รูปละ ' + mid(ms); });
+}
+function big() { return call('big', { mb: 10 }).then(function (r) { if (r.d.text.length !== 10485760) throw new Error('ไม่ครบ'); return (r.ms / 1000).toFixed(1) + ' วินาที'; }); }
+function wait(s) { return function () { return call('wait', { s: s }).then(function (r) { return 'ได้คำตอบ (' + (r.ms / 1000).toFixed(0) + ' วินาที)'; }); }; }
+$('go').onclick = function () {
+  $('go').disabled = true; $('rows').textContent = ''; $('sum').textContent = 'กำลังทดสอบ…';
+  var slow = [row('งานนาน 70 วินาที', wait(70)), row('งานนาน 130 วินาที', wait(130))];
+  row('เรียก server', pings).then(function (a) {
+    return row('ส่งรูป 20 รูป', photos).then(function (b) {
+      return row('รับไฟล์ใหญ่ 10 MB', big).then(function (c) {
+        return Promise.all(slow).then(function (w) {
+          var good = [a, b, c].concat(w).filter(Boolean).length;
+          $('sum').textContent = 'เสร็จแล้ว ผ่าน ' + good + ' จาก 5';
+          $('go').disabled = false;
+        });
+      });
+    });
+  });
+};
+var q = new URLSearchParams(location.search), HERE = location.origin + location.pathname;
+if (q.get('state') || q.get('code') || q.get('error')) {
+  var same = q.get('state') && q.get('state') === localStorage.getItem('lstate');
+  var good = same && q.get('code');
+  $('lres').className = good ? 'ok' : 'bad';
+  $('lres').textContent = q.get('error') ? '❌ LINE ตอบว่า ' + q.get('error') : good ? '✅ LINE ส่งกลับมาถูกหน้าและถูกเบราว์เซอร์' : '❌ กลับมาคนละเบราว์เซอร์กับตอนเริ่ม';
+  localStorage.removeItem('lstate');
+  history.replaceState(null, '', HERE);
+} else if (m) history.replaceState(null, '', HERE);
+if (KEY) call('login').then(function (r) {
+  var a = $('login'), st = 'P_' + hex();
+  a.href = 'https://access.line.me/oauth2/v2.1/authorize?response_type=code&client_id=' + encodeURIComponent(r.d.client_id) +
+    '&redirect_uri=' + encodeURIComponent(HERE) + '&state=' + st + '&nonce=' + hex() + '&scope=openid%20profile';
+  a.className = 'btn'; a.textContent = 'ลอง login ด้วย LINE';
+  a.onclick = function () { localStorage.setItem('lstate', st); };
+}).catch(function (e) { $('login').textContent = 'เตรียมไม่ได้: ' + e.message; });
+</script>
+</body>
+</html>

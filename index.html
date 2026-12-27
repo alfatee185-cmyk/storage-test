@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ทดสอบการเก็บรูป</title>
+<style>
+body{font:17px/1.6 -apple-system,"Noto Sans Thai",sans-serif;margin:0 auto;max-width:560px;padding:20px;color:#0F2742;background:#f4f6f8}
+h1{font-size:22px;margin:0 0 4px}
+.box{background:#fff;border-radius:12px;padding:16px;margin:14px 0}
+.big{font-size:20px;font-weight:600}
+.ok{color:#0a6b3b}.bad{color:#a32020}
+label.btn,button{display:block;width:100%;box-sizing:border-box;min-height:52px;padding:12px;border-radius:10px;font:600 18px/1.5 inherit;font-family:inherit;text-align:center;border:0;background:#0F2742;color:#fff}
+button.sub{background:#fff;color:#0F2742;border:1px solid #9aa7b4;font-size:16px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+img{width:88px;height:88px;object-fit:cover;border-radius:8px;margin:6px 6px 0 0}
+</style>
+</head>
+<body>
+<h1>ทดสอบการเก็บรูป</h1>
+<div>รูปอยู่ในเครื่องนี้เท่านั้น ไม่ถูกส่งไปที่ไหน</div>
+<div class="box"><div id="state" class="big">กำลังอ่าน…</div><div id="detail"></div><div id="pics"></div></div>
+<label class="btn">ถ่ายรูปทดสอบ<input id="cam" type="file" accept="image/*" capture="environment"></label>
+<div class="box"><b>ใช้งานตอนไม่มีสัญญาณ:</b> <span id="off">กำลังเตรียม…</span></div>
+<button class="sub" id="clear">ลบข้อมูลทดสอบ</button>
+<script>
+var $ = function (id) { return document.getElementById(id); };
+function when(t) { return new Date(t).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'medium' }); }
+function open() {
+  return new Promise(function (ok, no) {
+    var q = indexedDB.open('storage-test', 1);
+    q.onupgradeneeded = function () { q.result.createObjectStore('pics', { keyPath: 't' }); };
+    q.onsuccess = function () { ok(q.result); };
+    q.onerror = function () { no(q.error); };
+  });
+}
+function run(mode, fn) {
+  return open().then(function (db) {
+    return new Promise(function (ok, no) {
+      var tx = db.transaction('pics', mode), r = fn(tx.objectStore('pics'));
+      tx.oncomplete = function () { db.close(); ok(r && r.result); };
+      tx.onerror = tx.onabort = function () { db.close(); no(tx.error); };
+    });
+  });
+}
+function show(opened) {
+  return run('readonly', function (s) { return s.getAll(); }).then(function (list) {
+    var login = localStorage.getItem('login'), want = Number(localStorage.getItem('count') || 0);
+    $('pics').textContent = '';
+    list.forEach(function (p) {
+      var im = document.createElement('img');
+      im.src = URL.createObjectURL(new Blob([p.data], { type: p.type }));
+      $('pics').appendChild(im);
+    });
+    var s = $('state');
+    if (!login && !list.length) { s.className = 'big'; s.textContent = 'ยังไม่มีข้อมูลในเครื่อง'; $('detail').textContent = 'ถ้าเคยถ่ายรูปในหน้านี้แล้ว แปลว่าข้อมูลหาย'; return; }
+    var good = login && list.length === want;
+    s.className = 'big ' + (good ? 'ok' : 'bad');
+    s.textContent = good ? 'รูปอยู่ครบ ' + list.length + ' รูป' : 'ข้อมูลไม่ครบ: เหลือ ' + list.length + ' จาก ' + want + ' รูป';
+    $('detail').textContent = 'login จำลอง: ' + (login ? 'ยังอยู่ ตั้งแต่ ' + when(Number(login)) : 'หาย') + ' · เปิดหน้านี้ครั้งที่ ' + opened;
+  });
+}
+function fail(e) { $('state').className = 'big bad'; $('state').textContent = 'เก็บข้อมูลไม่ได้: ' + ((e && e.name) || 'Error'); }
+var opened = 1;
+try { opened = Number(localStorage.getItem('opened') || 0) + 1; localStorage.setItem('opened', opened); } catch (e) { fail(e); }
+show(opened).catch(fail);
+$('cam').onchange = function () {
+  var f = this.files[0], me = this;
+  if (!f) return;
+  f.arrayBuffer().then(function (data) {
+    return run('readwrite', function (s) { return s.put({ t: Date.now(), type: f.type, data: data }); });
+  }).then(function () {
+    if (!localStorage.getItem('login')) localStorage.setItem('login', Date.now());
+    localStorage.setItem('count', Number(localStorage.getItem('count') || 0) + 1);
+    me.value = '';
+    return show(opened);
+  }).catch(fail);
+};
+$('clear').onclick = function () {
+  run('readwrite', function (s) { return s.clear(); }).then(function () { localStorage.clear(); opened = 1; return show(1); }).catch(fail);
+};
+if (!navigator.serviceWorker) $('off').textContent = 'เบราว์เซอร์นี้ไม่รองรับ';
+else navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; })
+  .then(function () { $('off').textContent = 'พร้อมแล้ว'; }, function (e) { $('off').textContent = 'ไม่ได้ (' + e.name + ')'; });
+</script>
+</body>
+</html>
